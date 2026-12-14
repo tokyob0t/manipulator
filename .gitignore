@@ -1,0 +1,6 @@
+node_modules/
+.manipulator/
+.env
+bun.lockb
+*.log
+.DS_Store
