@@ -1,9 +1,10 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/** Bun marca los ejecutables compilados con un sistema de archivos virtual `$bunfs`. */
+/** Bun marca los ejecutables compilados con una ruta virtual distinta por SO. */
 export function isCompiled(): boolean {
-  return import.meta.dir.includes("$bunfs");
+  const dir = import.meta.dir.replaceAll("\\", "/").toLowerCase();
+  return dir.includes("/$bunfs/") || dir.includes("/~bun/");
 }
 
 /**
