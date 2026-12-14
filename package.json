@@ -2,6 +2,12 @@
   "name": "manipulator",
   "version": "0.1.0",
   "private": true,
+  "description": "Remote control for a real Chrome browser on your TV, from your phone.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/tokyob0t/manipulator.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "bun --watch src/index.ts",
