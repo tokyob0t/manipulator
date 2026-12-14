@@ -155,7 +155,7 @@ export class ChromiumCdpDriver implements BrowserDriver {
     }
 
     log("browser", `lanzando ${install.name} -> ${hostPageUrl()}`);
-    const child = spawn(install.path, args, { detached: true, stdio: "ignore" });
+    const child = spawn(install.path, args, { detached: true, stdio: "ignore", windowsHide: true });
     child.unref();
 
     for (let attempt = 0; attempt < 120; attempt += 1) {

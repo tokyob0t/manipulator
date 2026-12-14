@@ -22,6 +22,15 @@ Known consequence: DRM content shows **black** in the remote mirror. That's outp
 - Google Chrome (or Edge / Brave / Vivaldi) installed
 - An active display (a Windows service session or headless won't work)
 
+## Download
+
+Prebuilt binaries are published on the [releases page](https://github.com/tokyob0t/manipulator/releases):
+
+- **Windows x64**: `manipulator-0.1.0-windows-x64.exe`
+- **Linux x64**: `manipulator-0.1.0-linux-x64.tar.gz` (`tar xzf`, then `./manipulator`)
+
+They still need Google Chrome installed and a graphical session; the browser is not bundled. The binaries are unsigned (Windows SmartScreen may warn) and are experimental on these platforms. macOS is currently source-only. `manipulator --version` prints the build version.
+
 ## Getting started
 
 ```bash
@@ -59,6 +68,15 @@ Copy `.env.example` to `.env` (Bun reads it automatically) or export the variabl
 | `MANIPULATOR_MIRROR_FPS` | `10` | Mirror frames per second |
 | `MANIPULATOR_POPUPS` | `1` | Close unknown pop-up windows |
 | `MANIPULATOR_ADBLOCK` | `1` | Ad blocking on generic sites |
+
+The queue, Chrome profile and adblock cache live in a per-user data directory:
+
+- macOS: `~/Library/Application Support/Manipulator`
+- Linux: `~/.local/share/manipulator` (or `$XDG_DATA_HOME/manipulator`)
+- Windows: `%LOCALAPPDATA%\Manipulator`
+- Source checkout: `.manipulator/` next to the repo
+
+Override it with `MANIPULATOR_DATA_DIR`.
 
 ## Database
 

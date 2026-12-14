@@ -22,6 +22,15 @@ Consecuencia conocida: el contenido DRM aparece **negro** en el espejo remoto. E
 - Google Chrome (o Edge / Brave / Vivaldi) instalado
 - Un display activo (no sirve una sesión de servicio en Windows ni headless)
 
+## Descarga
+
+Los binarios están publicados en la [página de releases](https://github.com/tokyob0t/manipulator/releases):
+
+- **Windows x64**: `manipulator-0.1.0-windows-x64.exe`
+- **Linux x64**: `manipulator-0.1.0-linux-x64.tar.gz` (`tar xzf` y luego `./manipulator`)
+
+Siguen necesitando Google Chrome instalado y una sesión gráfica; el navegador no va incluido. Los binarios no están firmados (Windows SmartScreen puede avisar) y son experimentales en estas plataformas. macOS, por ahora, solo desde el código. `manipulator --version` imprime la versión.
+
 ## Empezar
 
 ```bash
@@ -59,6 +68,15 @@ Copia `.env.example` a `.env` (Bun lo lee solo) o exporta variables.
 | `MANIPULATOR_MIRROR_FPS` | `10` | Frames por segundo del espejo |
 | `MANIPULATOR_POPUPS` | `1` | Cerrar ventanas emergentes desconocidas |
 | `MANIPULATOR_ADBLOCK` | `1` | Bloqueo de anuncios en sitios genéricos |
+
+La cola, el perfil de Chrome y la caché del bloqueador viven en una carpeta de datos por usuario:
+
+- macOS: `~/Library/Application Support/Manipulator`
+- Linux: `~/.local/share/manipulator` (o `$XDG_DATA_HOME/manipulator`)
+- Windows: `%LOCALAPPDATA%\Manipulator`
+- Desde el código: `.manipulator/` junto al repo
+
+Se puede cambiar con `MANIPULATOR_DATA_DIR`.
 
 ## Base de datos
 

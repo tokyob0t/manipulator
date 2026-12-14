@@ -14,8 +14,13 @@
     "start": "bun src/index.ts",
     "spike": "bun scripts/spike-cdp.ts",
     "typecheck": "tsc --noEmit",
-    "db:generate": "drizzle-kit generate",
-    "db:studio": "drizzle-kit studio"
+    "db:generate": "drizzle-kit generate && bun run db:embed",
+    "db:embed": "bun scripts/embed-migrations.ts",
+    "db:studio": "drizzle-kit studio",
+    "build": "bun run db:embed && bun build --compile src/index.ts --outfile dist/manipulator",
+    "build:macos": "bun run db:embed && bun build --compile --target=bun-darwin-arm64 src/index.ts --outfile dist/manipulator-macos-arm64",
+    "build:linux": "bun run db:embed && bun build --compile --target=bun-linux-x64 src/index.ts --outfile dist/manipulator-linux-x64",
+    "build:windows": "bun run db:embed && bun build --compile --target=bun-windows-x64 src/index.ts --outfile dist/manipulator-windows-x64.exe"
   },
   "dependencies": {
     "@ghostery/adblocker": "^2.20.3",

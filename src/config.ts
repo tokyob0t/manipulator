@@ -1,4 +1,5 @@
 import { join, resolve } from "node:path";
+import { appDataDir, isCompiled } from "./runtime";
 
 export type BrowserChoice = "auto" | "chrome" | "edge" | "brave" | "vivaldi" | "chromium";
 
@@ -20,13 +21,16 @@ function bool(name: string, fallback: boolean): boolean {
 }
 
 const root = resolve(import.meta.dir, "..");
+const compiled = isCompiled();
 
 export const config = {
   root,
+  compiled,
   port: num("MANIPULATOR_PORT", 8787),
   host: env("MANIPULATOR_HOST") ?? "0.0.0.0",
   pin: env("MANIPULATOR_PIN") ?? null,
-  dataDir: env("MANIPULATOR_DATA_DIR") ?? join(root, ".manipulator"),
+  dataDir:
+    env("MANIPULATOR_DATA_DIR") ?? (compiled ? appDataDir() : join(root, ".manipulator")),
   browser: (env("MANIPULATOR_BROWSER") ?? "auto") as BrowserChoice,
   chromeBin: env("MANIPULATOR_CHROME_BIN") ?? null,
   cdpPort: num("MANIPULATOR_CDP_PORT", 9222),

@@ -18,8 +18,12 @@ class MacosPlatform implements Platform {
 
   async inhibitSleep(enable: boolean): Promise<void> {
     if (enable && !this.sleeper) {
-      this.sleeper = spawn("caffeinate", ["-dimsu"], { stdio: "ignore" });
-      this.sleeper.unref();
+      const child = spawn("caffeinate", ["-dimsu"], { stdio: "ignore" });
+      child.on("error", () => {
+        if (this.sleeper === child) this.sleeper = null;
+      });
+      child.unref();
+      this.sleeper = child;
     } else if (!enable && this.sleeper) {
       this.sleeper.kill();
       this.sleeper = null;
@@ -46,12 +50,17 @@ class LinuxPlatform implements Platform {
 
   async inhibitSleep(enable: boolean): Promise<void> {
     if (enable && !this.sleeper) {
-      this.sleeper = spawn(
+      const child = spawn(
         "systemd-inhibit",
         ["--what=idle:sleep", "--why=manipulator is playing media", "sleep", "infinity"],
         { stdio: "ignore" },
       );
-      this.sleeper.unref();
+      // En sistemas sin systemd el binario no existe: que no tumbe el proceso.
+      child.on("error", () => {
+        if (this.sleeper === child) this.sleeper = null;
+      });
+      child.unref();
+      this.sleeper = child;
     } else if (!enable && this.sleeper) {
       this.sleeper.kill();
       this.sleeper = null;
@@ -75,7 +84,7 @@ class WindowsPlatform implements Platform {
     spawnSync(
       "powershell",
       ["-NoProfile", "-Command", "presentationsettings /start 2>$null; exit 0"],
-      { stdio: "ignore" },
+      { stdio: "ignore", windowsHide: true },
     );
   }
 

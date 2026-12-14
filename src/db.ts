@@ -2,14 +2,33 @@ import { Database } from "bun:sqlite";
 import { and, asc, desc, eq, inArray, isNull, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { paths } from "./config";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { config, paths } from "./config";
+import { MIGRATIONS, MIGRATIONS_ID } from "./generated/migrations";
+import { isCompiled } from "./runtime";
 import * as schema from "./schema";
 import type { ItemStatus, ProviderId, QueueItem } from "./shared/types";
 import { newId } from "./util";
 
 const { items, kv } = schema;
+
+/**
+ * En un binario compilado no existe la carpeta `drizzle/`, asi que se escribe
+ * una copia (por hash de version) dentro del data dir antes de migrar.
+ */
+function resolveMigrationsFolder(): string {
+  if (!isCompiled()) return paths.migrations;
+
+  const folder = join(config.dataDir, "migrations", MIGRATIONS_ID);
+  for (const [name, contents] of Object.entries(MIGRATIONS)) {
+    const file = join(folder, name);
+    if (existsSync(file)) continue;
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, contents);
+  }
+  return folder;
+}
 
 export interface NewItem {
   provider: ProviderId;
@@ -30,12 +49,12 @@ export class Store {
   readonly db: BunSQLiteDatabase<typeof schema>;
   private readonly sqlite: Database;
 
-  constructor(path: string, migrationsFolder = paths.migrations) {
+  constructor(path: string, migrationsFolder?: string) {
     mkdirSync(dirname(path), { recursive: true });
     this.sqlite = new Database(path, { create: true });
     this.sqlite.exec("PRAGMA journal_mode = WAL;");
     this.db = drizzle(this.sqlite, { schema });
-    migrate(this.db, { migrationsFolder });
+    migrate(this.db, { migrationsFolder: migrationsFolder ?? resolveMigrationsFolder() });
     this.recoverInterrupted();
   }
 

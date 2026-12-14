@@ -1,0 +1,75 @@
+name: smoke
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run build:linux
+      - run: ./dist/manipulator-linux-x64 --version
+      - name: boot server
+        run: |
+          MANIPULATOR_PORT=8877 MANIPULATOR_CHROME_BIN=/bin/false \
+            ./dist/manipulator-linux-x64 > /tmp/manipulator.log 2>&1 &
+          pid=$!
+          for _ in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8877/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8877/api/health
+          curl -sf -o /dev/null -w "manifest %{http_code}\n" http://127.0.0.1:8877/manifest.webmanifest
+          curl -sf -o /dev/null -w "icon %{http_code}\n" http://127.0.0.1:8877/icon.svg
+          kill "$pid"
+          wait "$pid" || true
+          cat /tmp/manipulator.log
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run build:windows
+      - run: .\dist\manipulator-windows-x64.exe --version
+      - name: boot server
+        shell: pwsh
+        run: |
+          $env:MANIPULATOR_PORT = "8877"
+          $env:MANIPULATOR_CHROME_BIN = "$env:SystemRoot\System32\where.exe"
+          $env:MANIPULATOR_DATA_DIR = "$env:RUNNER_TEMP\manipulator"
+          $exe = ".\dist\manipulator-windows-x64.exe"
+          $log = "$env:RUNNER_TEMP\manipulator.log"
+          $err = "$env:RUNNER_TEMP\manipulator.err"
+          $proc = Start-Process -FilePath $exe -PassThru -NoNewWindow `
+            -RedirectStandardOutput $log -RedirectStandardError $err
+          $ok = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              $res = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8877/api/health" -TimeoutSec 2
+              $ok = $true
+              break
+            } catch {
+              Start-Sleep -Seconds 1
+            }
+          }
+          if (-not $ok) {
+            Get-Content $log, $err -ErrorAction SilentlyContinue
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            exit 1
+          }
+          $res.Content
+          (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8877/manifest.webmanifest").StatusCode
+          (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8877/icon.svg").StatusCode
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          Get-Content $log -ErrorAction SilentlyContinue

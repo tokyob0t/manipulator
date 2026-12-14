@@ -16,6 +16,7 @@ const paths: Record<Choice, Partial<Record<NodeJS.Platform, string[]>>> = {
     win32: [
       "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
       "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+      "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe",
     ],
     linux: ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/opt/google/chrome/chrome"],
   },
@@ -24,6 +25,7 @@ const paths: Record<Choice, Partial<Record<NodeJS.Platform, string[]>>> = {
     win32: [
       "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
       "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+      "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe",
     ],
     linux: ["/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable"],
   },
@@ -32,6 +34,7 @@ const paths: Record<Choice, Partial<Record<NodeJS.Platform, string[]>>> = {
     win32: [
       "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
       "C:\\Program Files (x86)\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+      "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
     ],
     linux: ["/usr/bin/brave-browser", "/usr/bin/brave"],
   },
@@ -39,7 +42,7 @@ const paths: Record<Choice, Partial<Record<NodeJS.Platform, string[]>>> = {
     darwin: ["/Applications/Vivaldi.app/Contents/MacOS/Vivaldi"],
     win32: [
       "C:\\Program Files\\Vivaldi\\Application\\vivaldi.exe",
-      "C:\\Users\\%USERNAME%\\AppData\\Local\\Vivaldi\\Application\\vivaldi.exe",
+      "%LOCALAPPDATA%\\Vivaldi\\Application\\vivaldi.exe",
     ],
     linux: ["/usr/bin/vivaldi", "/usr/bin/vivaldi-stable"],
   },
@@ -64,14 +67,20 @@ export function isAutomationBuild(path: string): boolean {
   return /chrome for testing|playwright|ms-playwright|[\\/]chromium-\d|[\\/]chrome-headless-shell/i.test(path);
 }
 
+function expandPath(candidate: string): string | null {
+  if (!candidate.includes("%")) return candidate;
+  const expanded = candidate.replace(/%([^%]+)%/g, (_match, name: string) => process.env[name] ?? "");
+  return expanded.includes("%") || expanded.trim() === "" ? null : expanded;
+}
+
 function findFor(choice: Choice): BrowserInstall | null {
   const candidates = paths[choice][process.platform] ?? [];
   for (const candidate of candidates) {
-    if (candidate.includes("%USERNAME%")) continue;
-    if (!existsSync(candidate)) continue;
+    const path = expandPath(candidate);
+    if (!path || !existsSync(path)) continue;
     return {
       name: LABELS[choice],
-      path: candidate,
+      path,
       branded: choice !== "chromium",
     };
   }
