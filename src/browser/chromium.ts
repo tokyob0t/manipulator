@@ -1,8 +1,14 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import puppeteer, { type Browser, type CDPSession, type Page } from "puppeteer-core";
+import puppeteer, {
+  type Browser,
+  type CDPSession,
+  type HTTPRequest,
+  type Page,
+} from "puppeteer-core";
 import { config, hostPageUrl, paths } from "../config";
 import { log, sleep } from "../util";
+import { AdBlocker } from "./adblock";
 import type { BrowserDriver, DriverCapabilities, MediaProbe } from "./driver";
 import { resolveBrowser, resolveBrowserOrThrow } from "./resolve";
 
@@ -34,39 +40,6 @@ const NUISANCE_GUARD = `(() => {
   try { window.confirm = () => true; } catch {}
   try { window.prompt = () => null; } catch {}
 })();`;
-
-const AD_HOSTS = [
-  "*doubleclick.net*",
-  "*googlesyndication.com*",
-  "*googleadservices.com*",
-  "*adservice.google.com*",
-  "*popads.net*",
-  "*popcash.net*",
-  "*propellerads.com*",
-  "*onclickads.net*",
-  "*exoclick.com*",
-  "*juicyads.com*",
-  "*adsterra.com*",
-  "*hilltopads.net*",
-  "*trafficjunky.net*",
-  "*mgid.com*",
-  "*taboola.com*",
-  "*outbrain.com*",
-  "*revcontent.com*",
-  "*criteo.com*",
-  "*adnxs.com*",
-  "*rubiconproject.com*",
-  "*pubmatic.com*",
-  "*openx.net*",
-  "*casalemedia.com*",
-  "*smartadserver.com*",
-  "*3lift.com*",
-  "*adsafeprotected.com*",
-  "*scorecardresearch.com*",
-  "*quantserve.com*",
-  "*histats.com*",
-  "*statcounter.com*",
-];
 
 const ALLOWED_HOSTS = [
   "youtube.com",
@@ -102,13 +75,15 @@ export class ChromiumCdpDriver implements BrowserDriver {
   private lastUrl: string | null = null;
   private browser: Browser | null = null;
   private page: Page | null = null;
-  private netSession: CDPSession | null = null;
   private mirrorSession: CDPSession | null = null;
   private mirroredPage: Page | null = null;
   private frameInterval = 1000 / config.mirrorFps;
   private lastFrameAt = 0;
-  private adBlocking = false;
   private guardInstalled = false;
+  private readonly adBlocker = new AdBlocker(paths.adblockCache);
+  private adBlockPage: Page | null = null;
+  private adBlockHandler: ((request: HTTPRequest) => void) | null = null;
+  private cosmeticsHandler: (() => void) | null = null;
 
   private get browserUrl(): string {
     return `http://127.0.0.1:${config.cdpPort}`;
@@ -199,7 +174,9 @@ export class ChromiumCdpDriver implements BrowserDriver {
       this.connected = false;
       this.browser = null;
       this.page = null;
-      this.netSession = null;
+      this.adBlockPage = null;
+      this.adBlockHandler = null;
+      this.cosmeticsHandler = null;
       log("browser", "desconectado");
     });
 
@@ -419,15 +396,66 @@ export class ChromiumCdpDriver implements BrowserDriver {
   async setAdBlocking(enabled: boolean): Promise<void> {
     const page = this.page;
     if (!page) return;
-    if (enabled === this.adBlocking) return;
-    try {
-      this.netSession ??= await page.createCDPSession();
-      await this.netSession.send("Network.enable");
-      await this.netSession.send("Network.setBlockedURLs", { urls: enabled ? AD_HOSTS : [] });
-      this.adBlocking = enabled;
-    } catch (error) {
-      log("browser", "no pude ajustar el bloqueo de red:", error);
+
+    const wanted = enabled && config.adblock;
+    if (this.adBlockPage !== page) await this.disableAdBlocking();
+
+    if (wanted && this.adBlockHandler === null) await this.enableAdBlocking(page);
+    else if (!wanted && this.adBlockHandler !== null) await this.disableAdBlocking();
+  }
+
+  private async enableAdBlocking(page: Page): Promise<void> {
+    const engine = await this.adBlocker.load();
+    if (!engine) {
+      log("adblock", "sin listas: solo quedan el cierre de popups y el guard de JS");
+      return;
     }
+
+    const handler = (request: HTTPRequest) => {
+      try {
+        if (request.isInterceptResolutionHandled()) return;
+        const sourceUrl = request.frame()?.url() || page.url() || "";
+        if (this.adBlocker.shouldBlock(request.url(), sourceUrl, request.resourceType())) {
+          void request.abort("blockedbyclient").catch(() => undefined);
+          return;
+        }
+      } catch {
+        // ante cualquier duda, la peticion pasa
+      }
+      void request.continue().catch(() => undefined);
+    };
+
+    await page.setRequestInterception(true);
+    page.on("request", handler);
+
+    const injectCosmetics = () => {
+      const { styles, scripts } = this.adBlocker.cosmetics(page.url());
+      if (styles) void page.addStyleTag({ content: styles }).catch(() => undefined);
+      for (const script of scripts) {
+        void page.addScriptTag({ content: script }).catch(() => undefined);
+      }
+    };
+    page.on("domcontentloaded", injectCosmetics);
+
+    this.adBlockPage = page;
+    this.adBlockHandler = handler;
+    this.cosmeticsHandler = injectCosmetics;
+    log("adblock", "bloqueo activo");
+  }
+
+  private async disableAdBlocking(): Promise<void> {
+    const page = this.adBlockPage;
+    const handler = this.adBlockHandler;
+    const cosmetics = this.cosmeticsHandler;
+    this.adBlockPage = null;
+    this.adBlockHandler = null;
+    this.cosmeticsHandler = null;
+
+    if (!page) return;
+    if (handler) page.off("request", handler);
+    if (cosmetics) page.off("domcontentloaded", cosmetics);
+    await page.setRequestInterception(false).catch(() => undefined);
+    log("adblock", "bloqueo desactivado");
   }
 
   async startMirror(onFrame: (jpeg: Buffer) => void): Promise<void> {
@@ -498,6 +526,7 @@ export class ChromiumCdpDriver implements BrowserDriver {
 
   async dispose(): Promise<void> {
     await this.stopMirror();
+    await this.disableAdBlocking();
     this.browser?.disconnect();
     this.browser = null;
     this.page = null;

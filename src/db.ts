@@ -1,40 +1,15 @@
 import { Database } from "bun:sqlite";
+import { and, asc, desc, eq, inArray, isNull, lte, ne, notInArray, or, sql } from "drizzle-orm";
+import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { paths } from "./config";
+import * as schema from "./schema";
 import type { ItemStatus, ProviderId, QueueItem } from "./shared/types";
 import { newId } from "./util";
 
-interface Row {
-  id: string;
-  provider: string;
-  url: string;
-  title: string;
-  subtitle: string | null;
-  thumbnail: string | null;
-  durationSec: number | null;
-  status: string;
-  positionSec: number;
-  sort: number;
-  addedAt: number;
-  error: string | null;
-}
-
-function toItem(row: Row): QueueItem {
-  return {
-    id: row.id,
-    provider: row.provider as ProviderId,
-    url: row.url,
-    title: row.title,
-    subtitle: row.subtitle,
-    thumbnail: row.thumbnail,
-    durationSec: row.durationSec,
-    status: row.status as ItemStatus,
-    positionSec: row.positionSec,
-    sort: row.sort,
-    addedAt: row.addedAt,
-    error: row.error,
-  };
-}
+const { items, kv } = schema;
 
 export interface NewItem {
   provider: ProviderId;
@@ -45,126 +20,152 @@ export interface NewItem {
   durationSec?: number | null;
 }
 
+/**
+ * Persistencia de la cola y de los ajustes (volumen).
+ *
+ * Todo el SQL lo genera Drizzle a partir de `src/schema.ts`; las migraciones
+ * viven en `drizzle/` y se aplican solas al construir el Store.
+ */
 export class Store {
-  readonly db: Database;
+  readonly db: BunSQLiteDatabase<typeof schema>;
+  private readonly sqlite: Database;
 
-  constructor(path: string) {
+  constructor(path: string, migrationsFolder = paths.migrations) {
     mkdirSync(dirname(path), { recursive: true });
-    this.db = new Database(path, { create: true });
-    this.db.exec("PRAGMA journal_mode = WAL;");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS items (
-        id TEXT PRIMARY KEY,
-        provider TEXT NOT NULL,
-        url TEXT NOT NULL,
-        title TEXT NOT NULL,
-        subtitle TEXT,
-        thumbnail TEXT,
-        durationSec REAL,
-        status TEXT NOT NULL DEFAULT 'queued',
-        positionSec REAL NOT NULL DEFAULT 0,
-        sort INTEGER NOT NULL,
-        addedAt INTEGER NOT NULL,
-        error TEXT
-      );
-      CREATE INDEX IF NOT EXISTS items_sort ON items (sort);
-      CREATE TABLE IF NOT EXISTS kv (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      );
-    `);
-    this.db.exec(
-      "UPDATE items SET status = 'queued', positionSec = 0 WHERE status IN ('playing','paused');",
-    );
+    this.sqlite = new Database(path, { create: true });
+    this.sqlite.exec("PRAGMA journal_mode = WAL;");
+    this.db = drizzle(this.sqlite, { schema });
+    migrate(this.db, { migrationsFolder });
+    this.recoverInterrupted();
   }
 
   list(): QueueItem[] {
-    const rows = this.db
-      .query<Row, []>("SELECT * FROM items WHERE status != 'done' ORDER BY sort ASC")
+    return this.db
+      .select()
+      .from(items)
+      .where(ne(items.status, "done"))
+      .orderBy(asc(items.sort))
       .all();
-    return rows.map(toItem);
   }
 
   get(id: string): QueueItem | null {
-    const row = this.db.query<Row, [string]>("SELECT * FROM items WHERE id = ?").get(id);
-    return row ? toItem(row) : null;
+    return this.db.select().from(items).where(eq(items.id, id)).get() ?? null;
   }
 
   nextQueued(): QueueItem | null {
-    const row = this.db
-      .query<Row, []>("SELECT * FROM items WHERE status = 'queued' ORDER BY sort ASC LIMIT 1")
-      .get();
-    return row ? toItem(row) : null;
+    return (
+      this.db
+        .select()
+        .from(items)
+        .where(eq(items.status, "queued"))
+        .orderBy(asc(items.sort))
+        .limit(1)
+        .get() ?? null
+    );
   }
 
   add(item: NewItem): QueueItem {
-    const max = this.db.query<{ value: number | null }, []>("SELECT MAX(sort) AS value FROM items").get();
-    const sort = (max?.value ?? 0) + 1;
+    const highest = this.db
+      .select({ value: sql<number | null>`max(${items.sort})` })
+      .from(items)
+      .get();
+
     const id = newId();
     this.db
-      .query(
-        `INSERT INTO items (id, provider, url, title, subtitle, thumbnail, durationSec, status, positionSec, sort, addedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?)`,
-      )
-      .run(
+      .insert(items)
+      .values({
         id,
-        item.provider,
-        item.url,
-        item.title,
-        item.subtitle ?? null,
-        item.thumbnail ?? null,
-        item.durationSec ?? null,
-        sort,
-        Date.now(),
-      );
+        provider: item.provider,
+        url: item.url,
+        title: item.title,
+        subtitle: item.subtitle ?? null,
+        thumbnail: item.thumbnail ?? null,
+        durationSec: item.durationSec ?? null,
+        status: "queued",
+        positionSec: 0,
+        sort: (highest?.value ?? 0) + 1,
+        addedAt: Date.now(),
+      })
+      .run();
+
     return this.get(id)!;
   }
 
   setStatus(id: string, status: ItemStatus, error: string | null = null): void {
-    this.db.query("UPDATE items SET status = ?, error = ? WHERE id = ?").run(status, error, id);
+    this.db.update(items).set({ status, error }).where(eq(items.id, id)).run();
   }
 
   setPosition(id: string, positionSec: number): void {
-    this.db.query("UPDATE items SET positionSec = ? WHERE id = ?").run(positionSec, id);
+    this.db.update(items).set({ positionSec }).where(eq(items.id, id)).run();
   }
 
+  /** Solo rellena la duracion si aun no se conocia. */
   setDuration(id: string, durationSec: number): void {
     this.db
-      .query("UPDATE items SET durationSec = ? WHERE id = ? AND (durationSec IS NULL OR durationSec <= 0)")
-      .run(durationSec, id);
+      .update(items)
+      .set({ durationSec })
+      .where(and(eq(items.id, id), or(isNull(items.durationSec), lte(items.durationSec, 0))))
+      .run();
   }
 
   remove(id: string): boolean {
-    const result = this.db.query("DELETE FROM items WHERE id = ?").run(id);
-    return result.changes > 0;
+    const existing = this.db.select({ id: items.id }).from(items).where(eq(items.id, id)).get();
+    if (!existing) return false;
+    this.db.delete(items).where(eq(items.id, id)).run();
+    return true;
   }
 
+  /** Vacia la cola pero respeta lo que se esta reproduciendo ahora mismo. */
   clearQueue(): void {
-    this.db.query("DELETE FROM items WHERE status != 'playing'").run();
+    this.db.delete(items).where(ne(items.status, "playing")).run();
   }
 
   resetRunning(): void {
-    this.db.query("UPDATE items SET status = 'queued' WHERE status IN ('playing','paused')").run();
+    this.db
+      .update(items)
+      .set({ status: "queued" })
+      .where(inArray(items.status, ["playing", "paused"]))
+      .run();
   }
 
+  /** Conserva solo las ultimas `keep` entradas terminadas. */
   pruneDone(keep = 200): void {
+    const newest = this.db
+      .select({ id: items.id })
+      .from(items)
+      .where(eq(items.status, "done"))
+      .orderBy(desc(items.addedAt))
+      .limit(keep);
+
     this.db
-      .query(
-        `DELETE FROM items WHERE status = 'done' AND id NOT IN (
-           SELECT id FROM items WHERE status = 'done' ORDER BY addedAt DESC LIMIT ?
-         )`,
-      )
-      .run(keep);
+      .delete(items)
+      .where(and(eq(items.status, "done"), notInArray(items.id, newest)))
+      .run();
   }
 
   getKV(key: string): string | null {
-    const row = this.db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(key);
-    return row?.value ?? null;
+    return this.db.select({ value: kv.value }).from(kv).where(eq(kv.key, key)).get()?.value ?? null;
   }
 
   setKV(key: string, value: string): void {
     this.db
-      .query("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .run(key, value);
+      .insert(kv)
+      .values({ key, value })
+      .onConflictDoUpdate({ target: kv.key, set: { value } })
+      .run();
+  }
+
+  /** Cierra la conexion (tests y apagado limpio). */
+  close(): void {
+    this.sqlite.close();
+  }
+
+  /** Tras un cierre brusco, lo que estaba en marcha vuelve a la cola. */
+  private recoverInterrupted(): void {
+    this.db
+      .update(items)
+      .set({ status: "queued", positionSec: 0 })
+      .where(inArray(items.status, ["playing", "paused"]))
+      .run();
   }
 }

@@ -19,29 +19,14 @@ const lan = lanAddress();
 const publicUrl = `http://${lan.ip}:${config.port}`;
 const api = createApi({ engine, driver, store, publicUrl });
 
-const MANIFEST = {
-  name: "Manipulator",
-  short_name: "Manipulator",
-  description: "Mando remoto para el navegador del salon",
-  start_url: "/",
-  scope: "/",
-  display: "standalone",
-  orientation: "portrait",
-  background_color: "#0b0f14",
-  theme_color: "#0b0f14",
-  icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }],
-};
+const PUBLIC_DIR = new URL("../web/public/", import.meta.url);
 
-const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
-  <rect width="192" height="192" rx="40" fill="#0b0f14"/>
-  <circle cx="96" cy="96" r="54" fill="none" stroke="#38bdf8" stroke-width="8"/>
-  <path d="M84 72l38 24-38 24z" fill="#38bdf8"/>
-  <circle cx="96" cy="96" r="72" fill="none" stroke="#1e293b" stroke-width="4"/>
-</svg>`;
-
-const SERVICE_WORKER = `self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
-self.addEventListener("fetch", () => {});`;
+/** Sirve un fichero de `web/public` sin incrustar el contenido en el codigo. */
+function publicFile(name: string, contentType: string, cacheControl = "public, max-age=3600"): Response {
+  return new Response(Bun.file(new URL(name, PUBLIC_DIR)), {
+    headers: { "content-type": contentType, "cache-control": cacheControl },
+  });
+}
 
 const server = Bun.serve({
   port: config.port,
@@ -57,17 +42,10 @@ const server = Bun.serve({
       return upgraded ? undefined : new Response("upgrade failed", { status: 400 });
     },
     "/manifest.webmanifest": () =>
-      new Response(JSON.stringify(MANIFEST), {
-        headers: { "content-type": "application/manifest+json; charset=utf-8" },
-      }),
-    "/sw.js": () =>
-      new Response(SERVICE_WORKER, {
-        headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" },
-      }),
+      publicFile("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
+    "/sw.js": () => publicFile("sw.js", "text/javascript; charset=utf-8", "no-store"),
     "/icon.svg": () =>
-      new Response(ICON, {
-        headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=86400" },
-      }),
+      publicFile("icon.svg", "image/svg+xml; charset=utf-8", "public, max-age=86400"),
   },
   fetch: (request) => api.fetch(request),
   websocket: {

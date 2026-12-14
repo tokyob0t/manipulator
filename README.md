@@ -34,7 +34,8 @@ En el primer arranque:
 
 1. Chrome abre el perfil dedicado `.manipulator/profile` en la home (`Serving in …`).
 2. Inicia sesión en YouTube / Spotify **una vez** en esa ventana. El perfil persiste.
-3. Para bloquear anuncios, instala **uBlock Origin Lite** una sola vez desde `chrome://extensions`. Al vivir en el perfil persistente sobrevive a todos los arranques (el flag `--load-extension` está bloqueado en Chrome branded desde la v137).
+
+No hay que instalar ninguna extensión: el bloqueo de anuncios va dentro de la app (ver más abajo).
 
 ## Uso
 
@@ -55,20 +56,51 @@ Copia `.env.example` a `.env` (Bun lo lee solo) o exporta variables.
 | `MANIPULATOR_KIOSK` | `1` | Ventana `--app` a pantalla completa |
 | `MANIPULATOR_MIRROR_FPS` | `10` | Frames por segundo del espejo |
 | `MANIPULATOR_POPUPS` | `1` | Cerrar ventanas emergentes desconocidas |
+| `MANIPULATOR_ADBLOCK` | `1` | Bloqueo de anuncios en sitios genéricos |
+
+## Base de datos
+
+La cola vive en SQLite a través de **Drizzle ORM** (`src/schema.ts`), sin SQL a mano.
+
+```bash
+bun run db:generate   # tras cambiar el esquema: crea una migración en drizzle/
+bun run db:studio     # navegador visual de la base
+```
+
+Las migraciones se aplican solas al arrancar, así que actualizar la app nunca
+pierde la cola ni el volumen guardado.
+
+## Bloqueo de anuncios
+
+Se integra el motor de **Ghostery** (`@ghostery/adblocker`), el mismo que usa su
+extensión y compatible con las listas de uBlock Origin / EasyList. No hace falta
+instalar uBO ni ninguna extensión: la app intercepta las peticiones por CDP y
+aborta las que las listas marcan, además de inyectar los CSS que ocultan huecos
+y los scriptlets anti-adblock.
+
+- Las listas se descargan una vez y se cachean 7 días en `.manipulator/adblocker.bin`.
+- Solo se activa en el proveedor **genérico**; YouTube y Spotify quedan exentos a
+  propósito (allí el bloqueo dispara muros anti-adblock y rompe el reproductor).
+- El cierre de popups y la neutralización de `window.open`/`alert`/`confirm`
+  siguen activos siempre.
+- Si prefieres uBlock Origin Lite por su panel completo, puedes instalarlo a mano
+  en el perfil persistente desde `chrome://extensions`; conviven sin problema.
 
 ## Cómo funciona
 
 - **Motor de cola** (`src/engine.ts`): máquina de estados `queued → playing → done/error`, poll de 1 s sobre los elementos `<video>/<audio>` de todos los frames, incluidos iframes cross-origin vía CDP.
 - **Proveedores** (`src/providers/`): YouTube conduce la página real (Premium = sin anuncios) y Spotify usa los `data-testid` del reproductor web (funciona en cuentas Free; si algún día hay Premium se puede conmutar a Web API + SDK).
-- **Sitios genéricos**: evaluación de media en todos los frames + bloqueo de red + cierre de popups + clicks por coordenadas desde el espejo. El bloqueo de anuncios **no se aplica** en YouTube/Spotify a propósito: allí dispararía el muro anti-adblock.
+- **Sitios genéricos**: evaluación de media en todos los frames + listas de bloqueo + cierre de popups + clicks por coordenadas desde el espejo. El bloqueo de anuncios **no se aplica** en YouTube/Spotify a propósito.
 - **Espejo** (`src/browser/chromium.ts`): `Page.startScreencast` (JPEG, 10 fps, 1024 px) por WebSocket. Se detiene cuando no hay clientes.
 - **Navegador desacoplado**: Chrome arranca en segundo plano con `--remote-debugging-port` y su propio `--user-data-dir`. Reiniciar `manipulator` **no** corta la reproducción; el servidor se reconecta.
+- **Interfaz**: `web/index.html` con imports de Bun (React sin bundler aparte). Los assets estáticos (manifest, icono, service worker) viven en `web/public/`.
 
 ## Límites conocidos
 
 - DRM negro en el espejo (por diseño).
 - Spotify Free tiene anuncios y no permite seek desde la API; el adaptador usa la UI.
 - Los sitios tipo pelis182 cambian a menudo; el espejo es la vía genérica, no hay adaptadores frágiles por sitio.
+- El bloqueo de anuncios intercepta peticiones, así que desactiva la caché HTTP en esas páginas: algo más lento a cambio de cero banners.
 - Firefox no es compatible con el modo espejo: WebDriver BiDi graba a fichero y no emite frames. Queda como driver futuro degradado (polling).
 - El volumen se controla en el elemento `<video>`; el mezclador del sistema es un fallback por plataforma.
 - macOS: `caffeinate` evita la suspensión. Linux: `systemd-inhibit`. Windows: pendiente de un helper.
@@ -77,7 +109,7 @@ Copia `.env.example` a `.env` (Bun lo lee solo) o exporta variables.
 
 - [x] Fase 0 — spike (Widevine, screencast, click)
 - [x] Fase 1 — servidor, home con QR, cola SQLite, YouTube, transporte, PWA
-- [x] Fase 2 — espejo, input, bloqueo de red, popups
+- [x] Fase 2 — espejo, input, bloqueo de anuncios integrado, popups
 - [ ] Fase 3 — validación en Windows/Linux
 - [~] Fase 4 — Spotify (adaptador UI escrito; falta validarlo con una cuenta real)
 - [ ] Fase 5 — driver Firefox BiDi (opcional)

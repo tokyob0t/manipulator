@@ -36,12 +36,15 @@ export const config = {
   mirrorQuality: Math.min(90, Math.max(20, num("MANIPULATOR_MIRROR_QUALITY", 55))),
   mirrorWidth: Math.min(1920, Math.max(320, num("MANIPULATOR_MIRROR_WIDTH", 1024))),
   autoClosePopups: bool("MANIPULATOR_POPUPS", true),
+  adblock: bool("MANIPULATOR_ADBLOCK", true),
   idleHomeMs: num("MANIPULATOR_IDLE_HOME_MS", 0),
 };
 
 export const paths = {
   profile: join(config.dataDir, "profile"),
   db: join(config.dataDir, "manipulator.db"),
+  migrations: join(root, "drizzle"),
+  adblockCache: join(config.dataDir, "adblocker.bin"),
 };
 
 export function localBaseUrl(): string {
