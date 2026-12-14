@@ -1,115 +1,113 @@
 # manipulator
 
-Mando remoto para un navegador real que se ve en la TV. El móvil entra a una PWA en la red local, encola contenido y controla la reproducción; el audio y el video salen por el navegador del host, no por el teléfono.
+**English** · [Español](README.es.md)
+
+Remote control for a real browser on your TV. Your phone opens a PWA on the local network, queues content and controls playback; audio and video come out of the host browser, not the phone.
 
 ```
-móvil (PWA)  ── WS/REST ──►  manipulator (Bun + Hono)  ── CDP ──►  Chrome del host
+phone (PWA)  ── WS/REST ──►  manipulator (Bun + Hono)  ── CDP ──►  host Chrome
                                                                        │
-                                                                     TV / HDMI
+                                                                    TV / HDMI
 ```
 
-## Por qué Chrome y no un reproductor propio
+## Why Chrome and not a custom player
 
-Spotify, Netflix y parte de YouTube usan Widevine. El CDM de producción solo funciona en navegadores branded (Chrome, Edge, Brave, Vivaldi) y exige firma VMP en Windows y macOS. Electron, Tauri, Chromium de test y Playwright Chromium no lo llevan. Por eso manipulator no reproduce: **orquesta** un Chrome real con perfil persistente.
+Spotify, Netflix and part of YouTube use Widevine. The production CDM only works in branded browsers (Chrome, Edge, Brave, Vivaldi) and requires VMP signing on Windows and macOS. Electron, Tauri, test Chromium and Playwright Chromium don't ship it. That's why manipulator doesn't play media: it **orchestrates** a real Chrome with a persistent profile.
 
-Consecuencia conocida: el contenido DRM aparece **negro** en el espejo remoto. Es protección de salida, no un bug. El video se ve en la TV.
+Known consequence: DRM content shows **black** in the remote mirror. That's output protection, not a bug. The video is on the TV.
 
-## Requisitos
+## Requirements
 
 - Bun 1.4+
-- Google Chrome (o Edge / Brave / Vivaldi) instalado
-- Un display activo (no sirve una sesión de servicio en Windows ni headless)
+- Google Chrome (or Edge / Brave / Vivaldi) installed
+- An active display (a Windows service session or headless won't work)
 
-## Empezar
+## Getting started
 
 ```bash
 bun install
-bun run spike      # fase 0: comprueba Widevine, screencast y clicks
-bun run dev        # arranca servidor + navegador
+bun run spike      # phase 0: checks Widevine, screencast and clicks
+bun run dev        # starts server + browser
 ```
 
-`dev` imprime la URL remota (por ejemplo `http://192.168.1.12:8787`). Ábrela en el móvil o escanea el QR que aparece en el navegador del host.
+`dev` prints the remote URL (for example `http://192.168.1.12:8787`). Open it on your phone or scan the QR code shown in the host browser.
 
-En el primer arranque:
+On first launch:
 
-1. Chrome abre el perfil dedicado `.manipulator/profile` en la home (`Serving in …`).
-2. Inicia sesión en YouTube / Spotify **una vez** en esa ventana. El perfil persiste.
+1. Chrome opens the dedicated profile `.manipulator/profile` on the home screen (`Serving in …`).
+2. Sign in to YouTube / Spotify **once** in that window. The profile persists.
 
-No hay que instalar ninguna extensión: el bloqueo de anuncios va dentro de la app (ver más abajo).
+No extension is needed: ad blocking is built into the app (see below).
 
-## Uso
+## Usage
 
-- **Cola**: buscar en YouTube o pegar una URL, añadir, reproducir ahora, borrar. El motor avanza solo al terminar.
-- **Remoto**: espejo del navegador del host. Arrastra para hacer scroll, toca para clicar, usa la barra de URL para navegar a cualquier sitio, y "Cerrar popups" para limpiar ventanas emergentes.
-- **Home (⌂)**: devuelve el navegador del host a la pantalla `Serving in…` con el QR.
+- **Queue**: search YouTube or paste a URL, add, play now, delete. The engine advances automatically when an item ends.
+- **Remote**: mirror of the host browser. Drag to scroll, tap to click, use the URL bar to navigate anywhere, and "Close popups" to clean up pop-up windows.
+- **Home (⌂)**: returns the host browser to the `Serving in…` screen with the QR code.
 
-## Configuración
+## Configuration
 
-Copia `.env.example` a `.env` (Bun lo lee solo) o exporta variables.
+Copy `.env.example` to `.env` (Bun reads it automatically) or export the variables.
 
-| Variable | Default | Para qué |
+| Variable | Default | Purpose |
 |---|---|---|
-| `MANIPULATOR_PORT` | `8787` | Puerto de la PWA |
-| `MANIPULATOR_PIN` | vacío | PIN de emparejamiento (recomendado) |
+| `MANIPULATOR_PORT` | `8787` | PWA port |
+| `MANIPULATOR_PIN` | empty | Pairing PIN (recommended) |
 | `MANIPULATOR_BROWSER` | `auto` | `chrome`, `edge`, `brave`, `vivaldi`, `chromium` |
-| `MANIPULATOR_CHROME_BIN` | — | Ruta explícita al binario |
-| `MANIPULATOR_KIOSK` | `1` | Ventana `--app` a pantalla completa |
-| `MANIPULATOR_MIRROR_FPS` | `10` | Frames por segundo del espejo |
-| `MANIPULATOR_POPUPS` | `1` | Cerrar ventanas emergentes desconocidas |
-| `MANIPULATOR_ADBLOCK` | `1` | Bloqueo de anuncios en sitios genéricos |
+| `MANIPULATOR_CHROME_BIN` | — | Explicit path to the browser binary |
+| `MANIPULATOR_KIOSK` | `1` | Fullscreen `--app` window |
+| `MANIPULATOR_MIRROR_FPS` | `10` | Mirror frames per second |
+| `MANIPULATOR_POPUPS` | `1` | Close unknown pop-up windows |
+| `MANIPULATOR_ADBLOCK` | `1` | Ad blocking on generic sites |
 
-## Base de datos
+## Database
 
-La cola vive en SQLite a través de **Drizzle ORM** (`src/schema.ts`), sin SQL a mano.
+The queue lives in SQLite through **Drizzle ORM** (`src/schema.ts`), with no hand-written SQL.
 
 ```bash
-bun run db:generate   # tras cambiar el esquema: crea una migración en drizzle/
-bun run db:studio     # navegador visual de la base
+bun run db:generate   # after changing the schema: creates a migration in drizzle/
+bun run db:studio     # visual database browser
 ```
 
-Las migraciones se aplican solas al arrancar, así que actualizar la app nunca
-pierde la cola ni el volumen guardado.
+Migrations run automatically on startup, so updating the app never loses the queue or the saved volume.
 
-## Bloqueo de anuncios
+## Ad blocking
 
-Se integra el motor de **Ghostery** (`@ghostery/adblocker`), el mismo que usa su
-extensión y compatible con las listas de uBlock Origin / EasyList. No hace falta
-instalar uBO ni ninguna extensión: la app intercepta las peticiones por CDP y
-aborta las que las listas marcan, además de inyectar los CSS que ocultan huecos
-y los scriptlets anti-adblock.
+It uses the **Ghostery** engine (`@ghostery/adblocker`), the same one behind its extension and compatible with uBlock Origin / EasyList filter lists. No uBO or any other extension is needed: the app intercepts requests over CDP, aborts those matched by the lists, and injects the CSS that hides ad slots plus the anti-adblock scriptlets.
 
-- Las listas se descargan una vez y se cachean 7 días en `.manipulator/adblocker.bin`.
-- Solo se activa en el proveedor **genérico**; YouTube y Spotify quedan exentos a
-  propósito (allí el bloqueo dispara muros anti-adblock y rompe el reproductor).
-- El cierre de popups y la neutralización de `window.open`/`alert`/`confirm`
-  siguen activos siempre.
-- Si prefieres uBlock Origin Lite por su panel completo, puedes instalarlo a mano
-  en el perfil persistente desde `chrome://extensions`; conviven sin problema.
+- Lists are downloaded once and cached for 7 days in `.manipulator/adblocker.bin`.
+- Only enabled for the **generic** provider; YouTube and Spotify are exempt on purpose (there, blocking triggers anti-adblock walls and breaks the player).
+- Popup closing and `window.open`/`alert`/`confirm` neutralization stay active at all times.
+- If you prefer uBlock Origin Lite for its full panel, you can install it manually in the persistent profile from `chrome://extensions`; they coexist fine.
 
-## Cómo funciona
+## How it works
 
-- **Motor de cola** (`src/engine.ts`): máquina de estados `queued → playing → done/error`, poll de 1 s sobre los elementos `<video>/<audio>` de todos los frames, incluidos iframes cross-origin vía CDP.
-- **Proveedores** (`src/providers/`): YouTube conduce la página real (Premium = sin anuncios) y Spotify usa los `data-testid` del reproductor web (funciona en cuentas Free; si algún día hay Premium se puede conmutar a Web API + SDK).
-- **Sitios genéricos**: evaluación de media en todos los frames + listas de bloqueo + cierre de popups + clicks por coordenadas desde el espejo. El bloqueo de anuncios **no se aplica** en YouTube/Spotify a propósito.
-- **Espejo** (`src/browser/chromium.ts`): `Page.startScreencast` (JPEG, 10 fps, 1024 px) por WebSocket. Se detiene cuando no hay clientes.
-- **Navegador desacoplado**: Chrome arranca en segundo plano con `--remote-debugging-port` y su propio `--user-data-dir`. Reiniciar `manipulator` **no** corta la reproducción; el servidor se reconecta.
-- **Interfaz**: `web/index.html` con imports de Bun (React sin bundler aparte). Los assets estáticos (manifest, icono, service worker) viven en `web/public/`.
+- **Queue engine** (`src/engine.ts`): `queued → playing → done/error` state machine, 1 s poll over the `<video>/<audio>` elements of every frame, including cross-origin iframes via CDP.
+- **Providers** (`src/providers/`): YouTube drives the real page (Premium = no ads) and Spotify uses the web player's `data-testid` hooks (works on Free accounts; if Premium ever appears, it can switch to Web API + SDK).
+- **Generic sites**: media evaluation across all frames + blocklists + popup closing + coordinate clicks from the mirror. Ad blocking is **not** applied to YouTube/Spotify on purpose.
+- **Mirror** (`src/browser/chromium.ts`): `Page.startScreencast` (JPEG, 10 fps, 1024 px) over WebSocket. It stops when there are no clients.
+- **Decoupled browser**: Chrome starts in the background with `--remote-debugging-port` and its own `--user-data-dir`. Restarting `manipulator` does **not** interrupt playback; the server reconnects.
+- **UI**: `web/index.html` with Bun imports (React without a separate bundler). Static assets (manifest, icon, service worker) live in `web/public/`.
 
-## Límites conocidos
+## Known limitations
 
-- DRM negro en el espejo (por diseño).
-- Spotify Free tiene anuncios y no permite seek desde la API; el adaptador usa la UI.
-- Los sitios tipo pelis182 cambian a menudo; el espejo es la vía genérica, no hay adaptadores frágiles por sitio.
-- El bloqueo de anuncios intercepta peticiones, así que desactiva la caché HTTP en esas páginas: algo más lento a cambio de cero banners.
-- Firefox no es compatible con el modo espejo: WebDriver BiDi graba a fichero y no emite frames. Queda como driver futuro degradado (polling).
-- El volumen se controla en el elemento `<video>`; el mezclador del sistema es un fallback por plataforma.
-- macOS: `caffeinate` evita la suspensión. Linux: `systemd-inhibit`. Windows: pendiente de un helper.
+- Black DRM in the mirror (by design).
+- Spotify Free has ads and doesn't allow seeking from the API; the adapter drives the UI.
+- Sites like pelis182 change often; the mirror is the generic path, with no fragile per-site adapters.
+- Ad blocking intercepts requests, so it disables the HTTP cache on those pages: slightly slower in exchange for zero banners.
+- Firefox doesn't support mirror mode: WebDriver BiDi records to a file and doesn't emit frames. It remains a future degraded driver (polling).
+- Volume is controlled on the `<video>` element; the system mixer is a per-platform fallback.
+- macOS: `caffeinate` prevents sleep. Linux: `systemd-inhibit`. Windows: helper pending.
 
-## Estado
+## Status
 
-- [x] Fase 0 — spike (Widevine, screencast, click)
-- [x] Fase 1 — servidor, home con QR, cola SQLite, YouTube, transporte, PWA
-- [x] Fase 2 — espejo, input, bloqueo de anuncios integrado, popups
-- [ ] Fase 3 — validación en Windows/Linux
-- [~] Fase 4 — Spotify (adaptador UI escrito; falta validarlo con una cuenta real)
-- [ ] Fase 5 — driver Firefox BiDi (opcional)
+- [x] Phase 0 — spike (Widevine, screencast, click)
+- [x] Phase 1 — server, home with QR, SQLite queue, YouTube, transport, PWA
+- [x] Phase 2 — mirror, input, built-in ad blocking, popups
+- [ ] Phase 3 — validation on Windows/Linux
+- [~] Phase 4 — Spotify (UI adapter written; pending validation with a real account)
+- [ ] Phase 5 — Firefox BiDi driver (optional)
+
+## License
+
+MIT © 2026 tokyob0t
