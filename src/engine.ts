@@ -102,7 +102,7 @@ export class Engine {
     if (this.ticking) return;
     this.ticking = true;
     try {
-      if (!this.deps.driver.connected) {
+      if (!this.deps.driver.connected || this.deps.driver.currentUrl() === null) {
         const now = Date.now();
         if (now - this.lastEnsureAt > 5000) {
           this.lastEnsureAt = now;

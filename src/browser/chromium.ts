@@ -90,7 +90,13 @@ export class ChromiumCdpDriver implements BrowserDriver {
   }
 
   async ensure(): Promise<void> {
-    if (this.browser?.connected && this.page) return;
+    if (this.browser?.connected) {
+      if (this.pageUsable()) return;
+      // Chrome sigue vivo pero la ventana se cerro (popup, crash del tab):
+      // reenganchamos a lo que haya o abrimos una pagina nueva.
+      await this.attachPage();
+      if (this.pageUsable()) return;
+    }
 
     if (!existsSync(paths.profile)) {
       const { mkdirSync } = await import("node:fs");
@@ -195,7 +201,15 @@ export class ChromiumCdpDriver implements BrowserDriver {
       pages.find((page) => page.url().startsWith("http://127.0.0.1")) ??
       pages[0];
 
-    this.page = main ?? (await this.browser.newPage());
+    if (!main) {
+      // No queda ninguna ventana: abrimos una y volvemos a la home.
+      this.page = await this.browser.newPage();
+      await this.page.goto(hostPageUrl(), { waitUntil: "domcontentloaded" }).catch(() => undefined);
+      log("browser", "no habia paginas: abro una nueva en la home");
+    } else {
+      this.page = main;
+    }
+
     this.lastUrl = this.page.url();
 
     if (!this.guardInstalled) {
@@ -208,14 +222,18 @@ export class ChromiumCdpDriver implements BrowserDriver {
 
   private async handleTarget(target: import("puppeteer-core").Target): Promise<void> {
     if (target.type() !== "page") return;
-    if (!config.autoClosePopups) return;
+    if (!config.autoClosePopups || !this.browser) return;
 
     const page = await target.page().catch(() => null);
     if (!page) return;
     if (page === this.page) return;
 
     await sleep(700);
-    if (page.isClosed()) return;
+    if (page.isClosed() || page === this.page) return;
+
+    // Nunca cerrar la ultima ventana: dejaria el navegador sin nada que mostrar.
+    const open = (await this.browser.pages().catch(() => [])).filter((p) => !p.isClosed());
+    if (open.length <= 1) return;
 
     const url = page.url();
     if (url.startsWith("devtools://")) return;
@@ -238,6 +256,7 @@ export class ChromiumCdpDriver implements BrowserDriver {
 
   async open(url: string): Promise<void> {
     await this.ensure();
+    if (!this.pageUsable()) await this.attachPage();
     const page = this.requirePage();
     this.lastUrl = url;
     const sameUrl = page.url().split("#")[0] === url.split("#")[0];
@@ -258,12 +277,35 @@ export class ChromiumCdpDriver implements BrowserDriver {
   }
 
   currentUrl(): string | null {
-    return this.page?.url() ?? null;
+    if (!this.pageUsable()) return null;
+    return this.page!.url();
+  }
+
+  /**
+   * Puppeteer no marca como `closed` una pagina cuyo frame se desprendio
+   * (ventana cerrada por fuera, crash del tab...), y cualquier metodo lanza
+   * "detached Frame". Esto lo detecta y deja el driver listo para reenganchar.
+   */
+  private pageUsable(): boolean {
+    const page = this.page;
+    if (!page) return false;
+    try {
+      if (page.isClosed()) {
+        this.page = null;
+        return false;
+      }
+      page.url();
+      page.frames();
+      return true;
+    } catch {
+      this.page = null;
+      return false;
+    }
   }
 
   async probeMedia(): Promise<MediaProbe | null> {
-    const page = this.page;
-    if (!page) return null;
+    if (!this.pageUsable()) return null;
+    const page = this.page!;
 
     const results = await Promise.all(
       page.frames().map(async (frame) => {
@@ -288,8 +330,8 @@ export class ChromiumCdpDriver implements BrowserDriver {
   }
 
   async evalAll(expression: string): Promise<unknown[]> {
-    const page = this.page;
-    if (!page) return [];
+    if (!this.pageUsable()) return [];
+    const page = this.page!;
     return Promise.all(
       page.frames().map(async (frame) => {
         try {
@@ -302,8 +344,9 @@ export class ChromiumCdpDriver implements BrowserDriver {
   }
 
   async evalMain(expression: string): Promise<unknown> {
+    if (!this.pageUsable()) return null;
     try {
-      return await this.requirePage().evaluate(expression);
+      return await this.page!.evaluate(expression);
     } catch {
       return null;
     }
@@ -394,8 +437,8 @@ export class ChromiumCdpDriver implements BrowserDriver {
   }
 
   async setAdBlocking(enabled: boolean): Promise<void> {
-    const page = this.page;
-    if (!page) return;
+    if (!this.pageUsable()) return;
+    const page = this.page!;
 
     const wanted = enabled && config.adblock;
     if (this.adBlockPage !== page) await this.disableAdBlocking();

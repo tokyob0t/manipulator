@@ -164,50 +164,55 @@ export function createApi({ engine, driver, store, publicUrl }: ApiDeps) {
       url?: string;
     };
 
-    switch (body.action) {
-      case "toggle":
-        await engine.toggle();
-        break;
-      case "pause":
-        await engine.pause();
-        break;
-      case "resume":
-        await engine.resume();
-        break;
-      case "next":
-        await engine.next();
-        break;
-      case "seek":
-        await engine.seek(Number(body.value ?? 0));
-        break;
-      case "volume":
-        await engine.setVolume(Number(body.value ?? 0.8));
-        break;
-      case "home":
-        await engine.goHome();
-        break;
-      case "open": {
-        const url = normalizeUrl(String(body.url ?? ""));
-        if (!url) return c.json({ error: "URL invalida" }, 400);
-        await engine.openUrl(url);
-        break;
+    try {
+      switch (body.action) {
+        case "toggle":
+          await engine.toggle();
+          break;
+        case "pause":
+          await engine.pause();
+          break;
+        case "resume":
+          await engine.resume();
+          break;
+        case "next":
+          await engine.next();
+          break;
+        case "seek":
+          await engine.seek(Number(body.value ?? 0));
+          break;
+        case "volume":
+          await engine.setVolume(Number(body.value ?? 0.8));
+          break;
+        case "home":
+          await engine.goHome();
+          break;
+        case "open": {
+          const url = normalizeUrl(String(body.url ?? ""));
+          if (!url) return c.json({ error: "URL invalida" }, 400);
+          await engine.openUrl(url);
+          break;
+        }
+        case "back":
+          await driver.goBack();
+          engine.broadcast();
+          break;
+        case "forward":
+          await driver.goForward();
+          engine.broadcast();
+          break;
+        case "reload":
+          await driver.reload();
+          engine.broadcast();
+          break;
+        case "close-popups":
+          return c.json({ closed: await driver.closePopups() });
+        default:
+          return c.json({ error: `Accion desconocida: ${body.action}` }, 400);
       }
-      case "back":
-        await driver.goBack();
-        engine.broadcast();
-        break;
-      case "forward":
-        await driver.goForward();
-        engine.broadcast();
-        break;
-      case "reload":
-        await driver.reload();
-        engine.broadcast();
-        break;
-      case "close-popups":
-        return c.json({ closed: await driver.closePopups() });
-      default:
-        return c.json({ error: `Accion desconocida: ${body.action}` }, 400);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Error del navegador";
+      return c.json({ error: message }, 500);
     }
 
     return c.json({ ok: true });
